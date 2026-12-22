@@ -961,6 +961,49 @@ class BotHandler:
         )
         return {"inline_keyboard": rows}
 
+    def _get_random_admin_recipients(
+        self,
+        chat_id: int,
+        chat: dict[str, Any] | None,
+        msg: dict[str, Any],
+        is_channel_post: bool,
+    ) -> list[int]:
+        recipients: list[int] = []
+
+        def _add(uid_raw: Any) -> None:
+            if not uid_raw:
+                return
+            try:
+                uid = int(uid_raw)
+            except (TypeError, ValueError):
+                return
+            if uid > 0 and uid not in recipients:
+                recipients.append(uid)
+
+        if not is_channel_post:
+            from_user = msg.get("from") or {}
+            if not from_user.get("is_bot"):
+                _add(from_user.get("id"))
+
+        if chat is not None:
+            _add(chat.get("owner_id"))
+
+        try:
+            admins = self.api.get_chat_administrators(chat_id)
+            if isinstance(admins, list):
+                for cm in admins:
+                    u = (cm or {}).get("user") or {}
+                    if not u.get("is_bot"):
+                        _add(u.get("id"))
+        except TelegramAPIError as exc:
+            logger.debug("getChatAdministrators xatosi (chat=%s): %s", chat_id, exc)
+
+        if not recipients:
+            for admin_id in sorted(self.config.admin_ids):
+                _add(admin_id)
+
+        return recipients
+
     def _send_random_admin_panel(
         self,
         contest: dict[str, Any],
@@ -1197,6 +1240,11 @@ class BotHandler:
                     self.api.set_message_reaction(chat_id, new_mid, "🎉", is_big=False)
                 except TelegramAPIError:
                     pass
+            # Admin/egaga DM da ham boshqaruv panelini yuboramiz (bazadan owner_id yo'qolsa ham topadi)
+            for recipient_id in self._get_random_admin_recipients(
+                chat_id, chat, msg, is_channel_post
+            ):
+                self._send_random_admin_panel(contest, chat, recipient_id)
             logger.info(
                 "Random o'yini boshlandi: chat=%s contest=%s winners=%d",
                 chat_id,
