@@ -1,0 +1,2 @@
+# Ushbu bot faqat Python standart kutubxonasidan foydalanadi.
+# Qo'shimcha paketlar talab qilinmaydi (Render Python buildpack uchun qoldirildi).

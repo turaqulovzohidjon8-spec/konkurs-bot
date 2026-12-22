@@ -1,0 +1,19 @@
+# Maxfiy fayllar (hech qachon Git ga yuklamang!)
+.env
+.env.*
+!.env.example
+secrets.*
+*.key
+*.pem
+
+# Ma'lumotlar bazasi va loglar
+bot.db
+bot.db-shm
+bot.db-wal
+*.db
+*.log
+
+# Python kesh fayllari
+__pycache__/
+*.pyc
+*.pyo

@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: reaksiyalar-bot
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: EXTRA_BOT_TOKENS
+        sync: false
+      - key: FREE_ACTIVE_DAYS
+        value: "7"
+      - key: FREE_MAX_CHATS
+        value: "5"
+      - key: REQUIRED_CHANNEL
+        value: "@zohidjon_youtube"
+      - key: GUIDE_URL
+        value: ""
+      - key: DB_PATH
+        value: "bot.db"
+      - key: LOG_LEVEL
+        value: "INFO"
+      - key: PYTHON_VERSION
+        value: "3.12.8"
