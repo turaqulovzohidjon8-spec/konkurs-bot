@@ -485,15 +485,10 @@ class TestReactionBot(unittest.TestCase):
         self.api.send_message.return_value = {"message_id": 801}
         self.api.get_chat_member.return_value = {"status": "member"}
 
-        # 1) /random buyrug'i -> kanal/guruhga 3 ta tugma bilan chiqadi VA
-        #    admin/eganing DM siga ham boshqaruv paneli boradi
+        # 1) /random buyrug'i -> faqat kanal/guruhga 3 ta tugma bilan chiqadi,
+        #    bot DM siga hech narsa yuborilmaydi
         self.api.send_message.reset_mock()
         self.api.send_message.return_value = {"message_id": 801}
-        self.api.get_chat_administrators.return_value = [
-            {"user": {"id": 42, "is_bot": False}},
-            {"user": {"id": 55, "is_bot": False}},
-            {"user": {"id": 999, "is_bot": True}},
-        ]
         self.handler.handle_update(
             {
                 "channel_post": {
@@ -508,20 +503,14 @@ class TestReactionBot(unittest.TestCase):
         self.assertIsNotNone(draw)
         self.assertEqual(draw["kind"], "random")
         self.assertEqual(draw["prize"], "Telegram Premium")
-        self.assertEqual(len(self.api.send_message.call_args_list), 3)
-        public_call = self.api.send_message.call_args_list[0]
-        dm_targets = [c.args[0] for c in self.api.send_message.call_args_list[1:]]
-        self.assertEqual(public_call.args[0], -100333)
-        self.assertEqual(dm_targets, [42, 55])
-        post_text = public_call.args[1]
+        self.api.send_message.assert_called_once()
+        self.assertEqual(self.api.send_message.call_args.args[0], -100333)
+        post_text = self.api.send_message.call_args.args[1]
         self.assertNotIn("Qatnashchilar:", post_text)
-        kb = public_call.kwargs["reply_markup"]["inline_keyboard"]
+        kb = self.api.send_message.call_args.kwargs["reply_markup"]["inline_keyboard"]
         self.assertEqual(kb[0][0]["text"], "🎲 RANDOMGA QO'SHILISH")
         self.assertIn("BITTASINI TANLASH", kb[1][0]["text"])
         self.assertIn("QATNASHCHILAR", kb[2][0]["text"])
-        dm_kb = self.api.send_message.call_args_list[1].kwargs["reply_markup"]["inline_keyboard"]
-        self.assertIn("BITTASINI TANLASH", dm_kb[0][0]["text"])
-        self.assertIn("QATNASHCHILAR", dm_kb[1][0]["text"])
 
         # 2) 3 ta obunachi randomga qo'shiladi (bittasi takror)
         rid = draw["id"]
