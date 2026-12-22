@@ -531,6 +531,18 @@ class Database:
             ).fetchone()
             return self._row_to_contest(row) if row else None
 
+    def get_contest_by_message(self, chat_id: int, message_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT * FROM contests
+                WHERE chat_id = ? AND message_id = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (chat_id, message_id),
+            ).fetchone()
+            return self._row_to_contest(row) if row else None
+
     def get_latest_active_contest(self, chat_id: int) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(

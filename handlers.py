@@ -1860,7 +1860,7 @@ class BotHandler:
             return
 
         if data.startswith("random_participants:"):
-            self._handle_random_participants(cb_id, from_user, data)
+            self._handle_random_participants(cb_id, from_user, msg, data)
             return
 
         if data == "check_sub":
@@ -2175,6 +2175,7 @@ class BotHandler:
         self,
         cb_id: str,
         from_user: dict[str, Any],
+        msg: dict[str, Any],
         data: str,
     ) -> None:
         user_id = int(from_user.get("id", 0))
@@ -2188,8 +2189,17 @@ class BotHandler:
             return
 
         contest = self.db.get_contest(contest_id)
-        if not contest or contest.get("kind") != "random":
-            self._safe_answer(cb_id, "Random oʻyini topilmadi!", show_alert=True)
+        if not contest:
+            msg_chat_id = int((msg.get("chat") or {}).get("id") or 0)
+            msg_id = int(msg.get("message_id") or 0)
+            if msg_chat_id and msg_id:
+                contest = self.db.get_contest_by_message(msg_chat_id, msg_id)
+        if not contest:
+            self._safe_answer(
+                cb_id,
+                "⚠️ Bu random bazadan topilmadi (bot qayta ishga tushgan boʻlishi mumkin). Yangi /random boshlang!",
+                show_alert=True,
+            )
             return
 
         chat_id = int(contest["chat_id"])
@@ -2202,7 +2212,7 @@ class BotHandler:
             )
             return
 
-        participants = self.db.get_contest_participants(contest_id)
+        participants = self.db.get_contest_participants(int(contest["id"]))
         alert_text = self._format_random_participants_alert(participants)
         self._safe_answer(cb_id, alert_text, show_alert=True)
 

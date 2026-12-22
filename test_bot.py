@@ -596,6 +596,54 @@ class TestReactionBot(unittest.TestCase):
         self.assertIn("Qatnashchilar (25 ta)", long_alert)
         self.assertIn("…va yana", long_alert)
 
+        # 5.5) ID mos kelmasa ham (chat_id, message_id) orqali topiladi
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rp_fallback_msg",
+                    "from": {"id": 42, "first_name": "Owner"},
+                    "data": "random_participants:99999",
+                    "message": {"chat": {"id": -100333}, "message_id": 801},
+                }
+            }
+        )
+        self.assertIn("Qatnashchilar (3 ta)", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+
+        # 5.6) Eski DB migratsiyasida kind='vote' bo'lib qolgan bo'lsa ham ishlaydi
+        with self.db._lock:
+            self.db._conn.execute("UPDATE contests SET kind = 'vote' WHERE id = ?", (rid,))
+            self.db._conn.commit()
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rp_legacy_kind",
+                    "from": {"id": 42, "first_name": "Owner"},
+                    "data": f"random_participants:{rid}",
+                    "message": {"chat": {"id": -100333}, "message_id": 801},
+                }
+            }
+        )
+        self.assertIn("Qatnashchilar (3 ta)", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+        with self.db._lock:
+            self.db._conn.execute("UPDATE contests SET kind = 'random' WHERE id = ?", (rid,))
+            self.db._conn.commit()
+
+        # 5.7) Baza tozalangan (restart bo'lgan) holatda tushunarli xabar beradi
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rp_missing",
+                    "from": {"id": 42, "first_name": "Owner"},
+                    "data": "random_participants:88888",
+                    "message": {"chat": {"id": -100333}, "message_id": 9999},
+                }
+            }
+        )
+        self.assertIn("Yangi /random boshlang", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+
         # 6) /ishtirokchilar kanalda yozilsa kanalga emas, egasining DM siga yuboriladi
         self.api.send_message.reset_mock()
         self.api.send_message.return_value = {"message_id": 801}
