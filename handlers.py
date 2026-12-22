@@ -865,10 +865,11 @@ class BotHandler:
             f"🏆 Gʻoliblar soni: <b>{winners_n}</b>"
         )
 
-    def _random_kb(self, contest_id: int) -> dict[str, Any]:
-        """Kanal/guruhdagi ommaviy random posti tugmalari: faqat qo'shilish tugmasi."""
-        return {
-            "inline_keyboard": [
+    def _random_kb(self, contest_id: int, include_pick: bool = True) -> dict[str, Any]:
+        """Kanal/guruhdagi random posti tugmalari."""
+        rows: list[list[dict[str, Any]]] = []
+        if include_pick:
+            rows.append(
                 [
                     {
                         "text": "🎲 RANDOMGA QO'SHILISH",
@@ -876,8 +877,25 @@ class BotHandler:
                         "style": "success",
                     }
                 ]
+            )
+            rows.append(
+                [
+                    {
+                        "text": "🎯 BITTASINI TANLASH (Admin)",
+                        "callback_data": f"pick_random:{contest_id}",
+                        "style": "primary",
+                    }
+                ]
+            )
+        rows.append(
+            [
+                {
+                    "text": "👥 QATNASHCHILAR (Admin)",
+                    "callback_data": f"random_participants:{contest_id}",
+                }
             ]
-        }
+        )
+        return {"inline_keyboard": rows}
 
     def _random_admin_text(
         self,
@@ -993,15 +1011,16 @@ class BotHandler:
         final_text = self._random_post_text(
             finished, participant_count=count, chat=chat  # type: ignore[arg-type]
         )
+        finished_kb = self._random_kb(contest_id, include_pick=False)
         if target_msg_id:
             self._safe_edit(
                 chat_id,
                 target_msg_id,
                 final_text,
-                reply_markup={"inline_keyboard": []},
+                reply_markup=finished_kb,
             )
         else:
-            self._safe_send(chat_id, final_text, reply_markup={"inline_keyboard": []})
+            self._safe_send(chat_id, final_text, reply_markup=finished_kb)
         logger.info(
             "Random yakunlandi: chat=%s contest=%s participants=%d winners=%d",
             chat_id,
@@ -1178,15 +1197,6 @@ class BotHandler:
                     self.api.set_message_reaction(chat_id, new_mid, "🎉", is_big=False)
                 except TelegramAPIError:
                     pass
-            # Admin/ega uchun boshqaruv tugmalarini faqat shaxsiy xabarga (DM) yuboramiz
-            admin_recipients: list[int] = []
-            if not is_channel_post and (msg.get("from") or {}).get("id"):
-                admin_recipients.append(int(msg["from"]["id"]))
-            owner_id = chat.get("owner_id")
-            if owner_id and int(owner_id) not in admin_recipients:
-                admin_recipients.append(int(owner_id))
-            for recipient_id in admin_recipients:
-                self._send_random_admin_panel(contest, chat, recipient_id)
             logger.info(
                 "Random o'yini boshlandi: chat=%s contest=%s winners=%d",
                 chat_id,

@@ -485,8 +485,7 @@ class TestReactionBot(unittest.TestCase):
         self.api.send_message.return_value = {"message_id": 801}
         self.api.get_chat_member.return_value = {"status": "member"}
 
-        # 1) /random buyrug'i -> kanalga faqat qo'shilish tugmasi,
-        #    admin/eganing DM siga esa "BITTASINI TANLASH" va "QATNASHCHILAR" yuboriladi
+        # 1) /random buyrug'i -> kanal/guruhga qo'shilish va admin tugmalari bilan chiqadi
         self.api.send_message.reset_mock()
         self.api.send_message.return_value = {"message_id": 801}
         self.handler.handle_update(
@@ -503,19 +502,14 @@ class TestReactionBot(unittest.TestCase):
         self.assertIsNotNone(draw)
         self.assertEqual(draw["kind"], "random")
         self.assertEqual(draw["prize"], "Telegram Premium")
-        self.assertEqual(len(self.api.send_message.call_args_list), 2)
-        public_call, admin_call = self.api.send_message.call_args_list
-        self.assertEqual(public_call.args[0], -100333)
-        post_text = public_call.args[1]
+        self.api.send_message.assert_called_once()
+        self.assertEqual(self.api.send_message.call_args.args[0], -100333)
+        post_text = self.api.send_message.call_args.args[1]
         self.assertNotIn("Qatnashchilar:", post_text)
-        kb = public_call.kwargs["reply_markup"]["inline_keyboard"]
-        self.assertEqual(len(kb), 1)
+        kb = self.api.send_message.call_args.kwargs["reply_markup"]["inline_keyboard"]
         self.assertEqual(kb[0][0]["text"], "🎲 RANDOMGA QO'SHILISH")
-
-        self.assertEqual(admin_call.args[0], 42)
-        admin_kb = admin_call.kwargs["reply_markup"]["inline_keyboard"]
-        self.assertIn("BITTASINI TANLASH", admin_kb[0][0]["text"])
-        self.assertIn("QATNASHCHILAR", admin_kb[1][0]["text"])
+        self.assertIn("BITTASINI TANLASH", kb[1][0]["text"])
+        self.assertIn("QATNASHCHILAR", kb[2][0]["text"])
 
         # 2) 3 ta obunachi randomga qo'shiladi (bittasi takror)
         rid = draw["id"]
@@ -769,7 +763,7 @@ class TestReactionBot(unittest.TestCase):
         self.assertIn("BITTASINI TANLASH", reopen_kb[0][0]["text"])
         self.assertIn("QATNASHCHILAR", reopen_kb[1][0]["text"])
 
-        # 9) Admin g'olibni tanlaydi — yakuniy kanal postida son ham, admin tugmalari ham yo'q
+        # 9) Admin g'olibni tanlaydi — yakuniy postda jami son ko'rinmaydi, QATNASHCHILAR tugmasi qoladi
         self.api.edit_message_text.reset_mock()
         winners = self.handler._run_random_pick(
             self.db.get_contest(rid), self.db.get_chat(-100333), animate=False
@@ -780,7 +774,8 @@ class TestReactionBot(unittest.TestCase):
         final_text = self.api.edit_message_text.call_args.args[2]
         self.assertNotIn("Jami qatnashchilar", final_text)
         final_kb = self.api.edit_message_text.call_args.kwargs["reply_markup"]["inline_keyboard"]
-        self.assertEqual(final_kb, [])
+        self.assertEqual(len(final_kb), 1)
+        self.assertEqual(final_kb[0][0]["callback_data"], f"random_participants:{rid}")
 
     def test_webhook_server_validates_secret_and_dispatches(self) -> None:
         import json
