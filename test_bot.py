@@ -503,13 +503,18 @@ class TestReactionBot(unittest.TestCase):
         self.assertEqual(draw["kind"], "random")
         self.assertEqual(draw["prize"], "Telegram Premium")
         self.assertEqual(self.api.send_message.call_args.args[0], -100333)
+        post_text = self.api.send_message.call_args.args[1]
+        self.assertNotIn("Qatnashchilar:", post_text)
         kb = self.api.send_message.call_args.kwargs["reply_markup"]["inline_keyboard"]
-        self.assertIn("RANDOMGA QO'SHILISH", kb[0][0]["text"])
+        self.assertEqual(kb[0][0]["text"], "🎲 RANDOMGA QO'SHILISH")
         self.assertIn("BITTASINI TANLASH", kb[1][0]["text"])
+        self.assertIn("QATNASHCHILAR", kb[2][0]["text"])
 
         # 2) 3 ta obunachi randomga qo'shiladi (bittasi takror)
         rid = draw["id"]
+        self.api.edit_message_text.reset_mock()
         for uid, name in [(11, "Ali"), (12, "Vali"), (13, "Sami"), (11, "Ali")]:
+            self.api.answer_callback_query.reset_mock()
             self.handler.handle_update(
                 {
                     "callback_query": {
@@ -520,9 +525,14 @@ class TestReactionBot(unittest.TestCase):
                     }
                 }
             )
+            ans_text = self.api.answer_callback_query.call_args.kwargs.get("text", "")
+            self.assertNotIn("Jami:", ans_text)
         self.assertEqual(self.db.count_contest_participants(rid), 3)
+        # Kanal posti qatnashchilar soni bilan yangilanmaydi
+        self.api.edit_message_text.assert_not_called()
 
-        # 3) Oddiy foydalanuvchi g'olibni tanlay olmaydi
+        # 3) Oddiy foydalanuvchi g'olibni tanlay olmaydi va qatnashchilarni ko'ra olmaydi
+        self.api.send_message.reset_mock()
         self.handler.handle_update(
             {
                 "callback_query": {
@@ -535,13 +545,91 @@ class TestReactionBot(unittest.TestCase):
         )
         self.assertEqual(self.db.get_contest(rid)["status"], "active")
 
-        # 4) Admin g'olibni tanlaydi
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rp_list_deny",
+                    "from": {"id": 11, "first_name": "Ali"},
+                    "data": f"random_participants:{rid}",
+                    "message": {"message_id": 801},
+                }
+            }
+        )
+        self.api.send_message.assert_not_called()
+        deny_text = self.api.answer_callback_query.call_args.kwargs.get("text", "")
+        self.assertIn("faqat admin va kanal egasi", deny_text.lower())
+
+        # 4) Ega (owner_id=42), bot admini (1) va kanal admini (55) DM da ro'yxatni oladi
+        for mgr_id, member_status in [(42, "left"), (1, "left"), (55, "administrator")]:
+            self.api.send_message.reset_mock()
+            self.api.send_message.return_value = {"message_id": 950}
+            self.api.get_chat_member.return_value = {"status": member_status}
+            self.handler.handle_update(
+                {
+                    "callback_query": {
+                        "id": f"rp_list_ok_{mgr_id}",
+                        "from": {"id": mgr_id, "first_name": f"Mgr{mgr_id}"},
+                        "data": f"random_participants:{rid}",
+                        "message": {"message_id": 801},
+                    }
+                }
+            )
+            self.api.send_message.assert_called_once()
+            sent_to, sent_body = self.api.send_message.call_args.args[:2]
+            self.assertEqual(sent_to, mgr_id)
+            self.assertIn("Jami qatnashchilar: <b>3 ta</b>", sent_body)
+            self.assertIn("@r11", sent_body)
+            self.assertIn("@r12", sent_body)
+            self.assertIn("@r13", sent_body)
+
+        # 5) DM yuborishda xato bo'lsa (admin /start bosmagan) kanalga sizib chiqmaydi
+        self.api.send_message.reset_mock()
+        self.api.send_message.side_effect = TelegramAPIError(403, "Forbidden: bot can't initiate conversation")
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rp_list_403",
+                    "from": {"id": 42, "first_name": "Owner"},
+                    "data": f"random_participants:{rid}",
+                    "message": {"message_id": 801},
+                }
+            }
+        )
+        self.assertEqual(self.api.send_message.call_args.args[0], 42)
+        self.assertIn("/start", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+        self.api.send_message.side_effect = None
+        self.api.send_message.return_value = {"message_id": 801}
+
+        # 6) /ishtirokchilar kanalda yozilsa kanalga emas, egasining DM siga yuboriladi
+        self.api.send_message.reset_mock()
+        self.handler.handle_update(
+            {
+                "channel_post": {
+                    "message_id": 210,
+                    "chat": {"id": -100333, "title": "Random Kanal", "type": "channel"},
+                    "text": "/ishtirokchilar",
+                }
+            }
+        )
+        self.api.send_message.assert_called_once()
+        self.assertEqual(self.api.send_message.call_args.args[0], 42)
+        self.assertIn("Jami qatnashchilar: <b>3 ta</b>", self.api.send_message.call_args.args[1])
+
+        # 7) Admin g'olibni tanlaydi — yakuniy postda jami son ko'rinmaydi, lekin admin tugmasi qoladi
+        self.api.edit_message_text.reset_mock()
         winners = self.handler._run_random_pick(
             self.db.get_contest(rid), self.db.get_chat(-100333), animate=False
         )
         self.assertEqual(len(winners), 1)
         self.assertIn(winners[0]["user_id"], {11, 12, 13})
         self.assertEqual(self.db.get_contest(rid)["status"], "finished")
+        final_text = self.api.edit_message_text.call_args.args[2]
+        self.assertNotIn("Jami qatnashchilar", final_text)
+        final_kb = self.api.edit_message_text.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertEqual(len(final_kb), 1)
+        self.assertEqual(final_kb[0][0]["callback_data"], f"random_participants:{rid}")
 
     def test_webhook_server_validates_secret_and_dispatches(self) -> None:
         import json
