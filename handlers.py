@@ -163,6 +163,21 @@ AI_EMOJI_THEMES: dict[str, tuple[str, list[str]]] = {
 }
 
 
+def _parse_active_random_post(msg: dict[str, Any]) -> tuple[int, int, str, int] | None:
+    chat_id = int((msg.get("chat") or {}).get("id") or 0)
+    msg_id = int(msg.get("message_id") or 0)
+    text = str(msg.get("text") or msg.get("caption") or "")
+    if not chat_id or not msg_id or "#random" not in text:
+        return None
+    if "Yakunlandi" in text or "Bekor qilindi" in text:
+        return None
+    prize_match = re.search(r"Yutuq:\s*(.+)", text)
+    prize = prize_match.group(1).strip() if prize_match else "Hozircha sir🤫"
+    winners_match = re.search(r"G['ʻ’`]?oliblar soni:\s*(\d+)", text)
+    winner_count = max(1, int(winners_match.group(1))) if winners_match else 1
+    return chat_id, msg_id, prize, winner_count
+
+
 def _format_chat_link(chat: dict[str, Any]) -> str:
     title = _esc(chat.get("title") or f"Chat {chat['chat_id']}")
     username = (chat.get("username") or "").lstrip("@")
@@ -667,6 +682,31 @@ class BotHandler:
     ) -> None:
         """Barcha javoblarni to'g'ridan-to'g'ri kanal yoki guruhning o'ziga yuboradi."""
         self._safe_send(int(chat["chat_id"]), text)
+
+    def _resolve_random_contest(
+        self, contest_id: int, msg: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        contest = self.db.get_contest(contest_id)
+        if contest:
+            return contest
+        msg_chat_id = int((msg.get("chat") or {}).get("id") or 0)
+        msg_id = int(msg.get("message_id") or 0)
+        if msg_chat_id and msg_id:
+            contest = self.db.get_contest_by_message(msg_chat_id, msg_id)
+            if contest:
+                return contest
+        meta = _parse_active_random_post(msg)
+        if meta is not None:
+            chat_id, post_id, prize, winner_count = meta
+            return self.db.restore_contest(
+                contest_id=contest_id,
+                chat_id=chat_id,
+                message_id=post_id,
+                prize=prize,
+                winner_count=winner_count,
+                kind="random",
+            )
+        return None
 
     def _is_random_manager(
         self, chat_id: int, chat: dict[str, Any] | None, user_id: int
@@ -2142,11 +2182,19 @@ class BotHandler:
             self._safe_answer(cb_id)
             return
 
-        contest = self.db.get_contest(contest_id)
-        if not contest or contest.get("status") != "active":
+        contest = self._resolve_random_contest(contest_id, msg)
+        if not contest:
+            self._safe_answer(
+                cb_id,
+                "⚠️ Bu random bazadan topilmadi. Yangi /random boshlang!",
+                show_alert=True,
+            )
+            return
+        if contest.get("status") != "active":
             self._safe_answer(cb_id, "Bu random oʻyini allaqachon yakunlangan!", show_alert=True)
             return
 
+        resolved_id = int(contest["id"])
         chat_id = int(contest["chat_id"])
         # Kanal/guruhga obuna bo'lmaganlar randomga qo'shila olmaydi
         if not self._is_chat_member(chat_id, user_id):
@@ -2160,7 +2208,7 @@ class BotHandler:
         first_name = from_user.get("first_name") or "Foydalanuvchi"
         full_name = f"{first_name} {from_user.get('last_name', '')}".strip()
         username = from_user.get("username") or ""
-        added = self.db.add_contest_participant(contest_id, user_id, full_name, username)
+        added = self.db.add_contest_participant(resolved_id, user_id, full_name, username)
         self.db.record_known_member(chat_id, user_id, full_name, username)
         if added:
             self._safe_answer(cb_id, "🎲 Randomga qoʻshildingiz!")
@@ -2188,16 +2236,11 @@ class BotHandler:
             self._safe_answer(cb_id)
             return
 
-        contest = self.db.get_contest(contest_id)
-        if not contest:
-            msg_chat_id = int((msg.get("chat") or {}).get("id") or 0)
-            msg_id = int(msg.get("message_id") or 0)
-            if msg_chat_id and msg_id:
-                contest = self.db.get_contest_by_message(msg_chat_id, msg_id)
+        contest = self._resolve_random_contest(contest_id, msg)
         if not contest:
             self._safe_answer(
                 cb_id,
-                "⚠️ Bu random bazadan topilmadi (bot qayta ishga tushgan boʻlishi mumkin). Yangi /random boshlang!",
+                "⚠️ Bu random bazadan topilmadi. Yangi /random boshlang!",
                 show_alert=True,
             )
             return
@@ -2233,34 +2276,42 @@ class BotHandler:
             self._safe_answer(cb_id)
             return
 
-        contest = self.db.get_contest(contest_id)
-        if not contest or contest.get("status") != "active":
+        contest = self._resolve_random_contest(contest_id, msg)
+        if not contest:
+            self._safe_answer(
+                cb_id,
+                "⚠️ Bu random bazadan topilmadi. Yangi /random boshlang!",
+                show_alert=True,
+            )
+            return
+        if contest.get("status") != "active":
             self._safe_answer(cb_id, "Bu random oʻyini allaqachon yakunlangan!", show_alert=True)
             return
 
+        resolved_id = int(contest["id"])
         chat_id = int(contest["chat_id"])
         chat = self.db.get_chat(chat_id)
         if not self._is_random_manager(chat_id, chat, user_id):
             self._safe_answer(cb_id, "⛔ Faqat admin gʻolibni tanlay oladi!", show_alert=True)
             return
 
-        count = self.db.count_contest_participants(contest_id)
+        count = self.db.count_contest_participants(resolved_id)
         if count == 0:
             self._safe_answer(cb_id, "Hali hech kim qoʻshilmagan!", show_alert=True)
             return
 
         with self._random_lock:
-            if contest_id in self._rolling_randoms:
+            if resolved_id in self._rolling_randoms:
                 self._safe_answer(cb_id, "🎲 Random allaqachon aylanmoqda...")
                 return
-            self._rolling_randoms.add(contest_id)
+            self._rolling_randoms.add(resolved_id)
 
         def _task() -> None:
             try:
                 self._run_random_pick(contest, chat, True)
             finally:
                 with self._random_lock:
-                    self._rolling_randoms.discard(contest_id)
+                    self._rolling_randoms.discard(resolved_id)
 
         self._safe_answer(cb_id, "🎲 Random aylanmoqda...")
         # Animatsiyani alohida oqimda bajaramiz (polling bloklanmasligi uchun)

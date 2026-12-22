@@ -630,7 +630,7 @@ class TestReactionBot(unittest.TestCase):
             self.db._conn.execute("UPDATE contests SET kind = 'random' WHERE id = ?", (rid,))
             self.db._conn.commit()
 
-        # 5.7) Baza tozalangan (restart bo'lgan) holatda tushunarli xabar beradi
+        # 5.7) Baza tozalangan (restart bo'lgan) holatda matnsiz xabar bo'lsa tushunarli xabar beradi
         self.api.answer_callback_query.reset_mock()
         self.handler.handle_update(
             {
@@ -642,6 +642,70 @@ class TestReactionBot(unittest.TestCase):
                 }
             }
         )
+        self.assertIn("Yangi /random boshlang", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+
+        # 5.8) Baza tozalangan bo'lsa ham faol #random posti matnidan avtomatik tiklanadi
+        wiped_msg = {
+            "chat": {"id": -100444},
+            "message_id": 1234,
+            "text": (
+                "🎲 #random Boshlandi!\n\n"
+                "🎁 Yutuq: Yangi Telefon\n"
+                "🏆 Gʻoliblar soni: 2"
+            ),
+        }
+        self.api.get_chat_member.return_value = {"status": "member"}
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rj_restore",
+                    "from": {"id": 77, "first_name": "Ali", "username": "ali77"},
+                    "data": "join_random:777",
+                    "message": wiped_msg,
+                }
+            }
+        )
+        self.assertIn("Randomga qoʻshildingiz", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+        restored = self.db.get_contest(777)
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored["prize"], "Yangi Telefon")
+        self.assertEqual(restored["winner_count"], 2)
+        self.assertEqual(self.db.count_contest_participants(777), 1)
+
+        # Admin/ega tiklangan randomda qatnashchilarni ko'ra oladi (hatto chats jadvali tozalangan bo'lsa ham)
+        self.api.get_chat_member.return_value = {"status": "creator"}
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rp_restore",
+                    "from": {"id": 42, "first_name": "Owner"},
+                    "data": "random_participants:777",
+                    "message": wiped_msg,
+                }
+            }
+        )
+        self.assertIn("@ali77", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
+
+        # Yakunlangan #random posti qayta tiklanmaydi
+        finished_msg = {
+            "chat": {"id": -100444},
+            "message_id": 1235,
+            "text": "🏁 #random Yakunlandi!\n\n🎁 Yutuq: Eski Yutuq",
+        }
+        self.api.answer_callback_query.reset_mock()
+        self.handler.handle_update(
+            {
+                "callback_query": {
+                    "id": "rj_no_restore",
+                    "from": {"id": 77, "first_name": "Ali"},
+                    "data": "join_random:778",
+                    "message": finished_msg,
+                }
+            }
+        )
+        self.assertIsNone(self.db.get_contest(778))
         self.assertIn("Yangi /random boshlang", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
 
         # 6) /ishtirokchilar kanalda yozilsa kanalga emas, egasining DM siga yuboriladi

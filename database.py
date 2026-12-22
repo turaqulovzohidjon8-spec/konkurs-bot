@@ -543,6 +543,28 @@ class Database:
             ).fetchone()
             return self._row_to_contest(row) if row else None
 
+    def restore_contest(
+        self,
+        contest_id: int,
+        chat_id: int,
+        message_id: int,
+        prize: str,
+        winner_count: int = 1,
+        kind: str = "random",
+    ) -> dict[str, Any] | None:
+        now = int(time.time())
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO contests
+                    (id, chat_id, message_id, prize, winner_count, status, kind, created_at)
+                VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                """,
+                (contest_id, chat_id, message_id, prize, max(1, winner_count), kind, now),
+            )
+            self._conn.commit()
+            return self.get_contest(contest_id)
+
     def get_latest_active_contest(self, chat_id: int) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(
