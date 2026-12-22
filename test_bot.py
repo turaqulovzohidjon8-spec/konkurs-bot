@@ -560,10 +560,11 @@ class TestReactionBot(unittest.TestCase):
         deny_text = self.api.answer_callback_query.call_args.kwargs.get("text", "")
         self.assertIn("faqat admin va kanal egasi", deny_text.lower())
 
-        # 4) Ega (owner_id=42), bot admini (1) va kanal admini (55) DM da ro'yxatni oladi
+        # 4) Ega (owner_id=42), bot admini (1) va kanal admini (55) DM siz,
+        #    kanal/guruhning o'zida faqat o'ziga ko'rinadigan popup alert oladi
         for mgr_id, member_status in [(42, "left"), (1, "left"), (55, "administrator")]:
             self.api.send_message.reset_mock()
-            self.api.send_message.return_value = {"message_id": 950}
+            self.api.answer_callback_query.reset_mock()
             self.api.get_chat_member.return_value = {"status": member_status}
             self.handler.handle_update(
                 {
@@ -575,35 +576,29 @@ class TestReactionBot(unittest.TestCase):
                     }
                 }
             )
-            self.api.send_message.assert_called_once()
-            sent_to, sent_body = self.api.send_message.call_args.args[:2]
-            self.assertEqual(sent_to, mgr_id)
-            self.assertIn("Jami qatnashchilar: <b>3 ta</b>", sent_body)
-            self.assertIn("@r11", sent_body)
-            self.assertIn("@r12", sent_body)
-            self.assertIn("@r13", sent_body)
+            self.api.send_message.assert_not_called()
+            alert_kwargs = self.api.answer_callback_query.call_args.kwargs
+            self.assertTrue(alert_kwargs.get("show_alert"))
+            alert_body = alert_kwargs.get("text", "")
+            self.assertIn("Qatnashchilar (3 ta)", alert_body)
+            self.assertIn("@r11", alert_body)
+            self.assertIn("@r12", alert_body)
+            self.assertIn("@r13", alert_body)
+            self.assertLessEqual(len(alert_body), 200)
 
-        # 5) DM yuborishda xato bo'lsa (admin /start bosmagan) kanalga sizib chiqmaydi
-        self.api.send_message.reset_mock()
-        self.api.send_message.side_effect = TelegramAPIError(403, "Forbidden: bot can't initiate conversation")
-        self.api.answer_callback_query.reset_mock()
-        self.handler.handle_update(
-            {
-                "callback_query": {
-                    "id": "rp_list_403",
-                    "from": {"id": 42, "first_name": "Owner"},
-                    "data": f"random_participants:{rid}",
-                    "message": {"message_id": 801},
-                }
-            }
-        )
-        self.assertEqual(self.api.send_message.call_args.args[0], 42)
-        self.assertIn("/start", self.api.answer_callback_query.call_args.kwargs.get("text", ""))
-        self.api.send_message.side_effect = None
-        self.api.send_message.return_value = {"message_id": 801}
+        # 5) Ko'p qatnashchi bo'lsa alert 200 belgidan oshmaydi va "...va yana" qo'shiladi
+        many_participants = [
+            {"user_id": 1000 + i, "full_name": f"Foydalanuvchi {i}", "username": f"user_long_name_{i}"}
+            for i in range(25)
+        ]
+        long_alert = self.handler._format_random_participants_alert(many_participants)
+        self.assertLessEqual(len(long_alert), 200)
+        self.assertIn("Qatnashchilar (25 ta)", long_alert)
+        self.assertIn("…va yana", long_alert)
 
         # 6) /ishtirokchilar kanalda yozilsa kanalga emas, egasining DM siga yuboriladi
         self.api.send_message.reset_mock()
+        self.api.send_message.return_value = {"message_id": 801}
         self.handler.handle_update(
             {
                 "channel_post": {

@@ -681,6 +681,42 @@ class BotHandler:
         except TelegramAPIError:
             return False
 
+    def _format_random_participants_alert(
+        self, participants: list[dict[str, Any]]
+    ) -> str:
+        count = len(participants)
+        if count == 0:
+            return "Hali hech kim qoʻshilmagan."
+
+        header = f"👥 Qatnashchilar ({count} ta):\n"
+        max_len = 200
+        shown: list[str] = []
+        current_len = len(header)
+
+        for idx, p in enumerate(participants, start=1):
+            uid = int(p["user_id"])
+            p_uname = (p.get("username") or "").lstrip("@")
+            name = (p.get("full_name") or "").strip()
+            if p_uname:
+                label = f"@{p_uname}"
+            elif name:
+                label = name[:24]
+            else:
+                label = str(uid)
+            line = f"{idx}. {label}"
+            remaining = count - idx
+            suffix = f"\n…va yana {remaining} ta" if remaining > 0 else ""
+            sep_len = 1 if shown else 0
+            if current_len + sep_len + len(line) + len(suffix) > max_len:
+                if not shown:
+                    return (header + f"…jami {count} ta")[:max_len]
+                left = count - len(shown)
+                return (header + "\n".join(shown) + f"\n…va yana {left} ta")[:max_len]
+            shown.append(line)
+            current_len += sep_len + len(line)
+
+        return (header + "\n".join(shown))[:max_len]
+
     def _format_random_participants_messages(
         self,
         contest: dict[str, Any],
@@ -2167,28 +2203,8 @@ class BotHandler:
             return
 
         participants = self.db.get_contest_participants(contest_id)
-        count = len(participants)
-        if count == 0:
-            self._safe_answer(cb_id, "Hali hech kim qoʻshilmagan.", show_alert=True)
-            return
-
-        messages = self._format_random_participants_messages(contest, chat, participants)
-        first_sent = self._safe_send(user_id, messages[0])
-        if first_sent is None:
-            self._safe_answer(
-                cb_id,
-                f"Jami: {count} ta. Roʻyxatni olish uchun avval botga /start bosing!",
-                show_alert=True,
-            )
-            return
-        for part in messages[1:]:
-            if self._safe_send(user_id, part) is None:
-                break
-        self._safe_answer(
-            cb_id,
-            f"✅ {count} ta qatnashchi roʻyxati shaxsiy xabarda yuborildi!",
-            show_alert=True,
-        )
+        alert_text = self._format_random_participants_alert(participants)
+        self._safe_answer(cb_id, alert_text, show_alert=True)
 
     def _handle_pick_random(
         self,
