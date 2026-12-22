@@ -385,6 +385,16 @@ class BotHandler:
                     }
                 ]
             )
+        active_contest = self.db.get_latest_active_contest(int(cid))
+        if active_contest and active_contest.get("kind") == "random":
+            rows.append(
+                [
+                    {
+                        "text": f"🎲 Faol random (#{active_contest['id']})",
+                        "callback_data": f"chat_random:{cid}",
+                    }
+                ]
+            )
         rows.append(
             [
                 {"text": "🗑 Oʻchirish", "callback_data": f"chat_del_ask:{cid}"},
@@ -855,10 +865,10 @@ class BotHandler:
             f"🏆 Gʻoliblar soni: <b>{winners_n}</b>"
         )
 
-    def _random_kb(self, contest_id: int, include_pick: bool = True) -> dict[str, Any]:
-        rows: list[list[dict[str, Any]]] = []
-        if include_pick:
-            rows.append(
+    def _random_kb(self, contest_id: int) -> dict[str, Any]:
+        """Kanal/guruhdagi ommaviy random posti tugmalari: faqat qo'shilish tugmasi."""
+        return {
+            "inline_keyboard": [
                 [
                     {
                         "text": "🎲 RANDOMGA QO'SHILISH",
@@ -866,11 +876,58 @@ class BotHandler:
                         "style": "success",
                     }
                 ]
+            ]
+        }
+
+    def _random_admin_text(
+        self,
+        contest: dict[str, Any],
+        chat: dict[str, Any] | None = None,
+    ) -> str:
+        chat_label = _format_chat_link(chat) if chat else f"<code>{contest['chat_id']}</code>"
+        prize = _esc(contest.get("prize") or "")
+        winners_n = int(contest.get("winner_count") or 1)
+        if contest.get("status") == "finished":
+            winners: list[dict[str, Any]] = contest.get("winners") or []
+            if not winners:
+                winners_block = "😔 Qatnashchilar boʻlmagani uchun gʻolib tanlanmadi."
+            else:
+                lines = []
+                for idx, w in enumerate(winners, start=1):
+                    uid = int(w["user_id"])
+                    name = _esc(w.get("full_name") or f"Foydalanuvchi {uid}")
+                    w_uname = (w.get("username") or "").lstrip("@")
+                    tag = f" (@{_esc(w_uname)})" if w_uname else ""
+                    num = int(w.get("random_number", 0))
+                    code_str = f" — <code>{num:04d}</code>" if num else ""
+                    lines.append(
+                        f'{idx}. <a href="tg://user?id={uid}">{name}</a>{tag}{code_str}'
+                    )
+                winners_block = "🎉 <b>Gʻolib(lar):</b>\n" + "\n".join(lines)
+            return (
+                f"🏁 <b>#random #{contest['id']} yakunlandi</b>\n"
+                f"📣 Chat: {chat_label}\n"
+                f"🎁 Yutuq: <i>{prize}</i>\n\n"
+                f"{winners_block}"
             )
+        return (
+            f"🔐 <b>#random #{contest['id']} boshqaruvi</b>\n"
+            f"📣 Chat: {chat_label}\n"
+            f"🎁 Yutuq: <i>{prize}</i>\n"
+            f"🏆 Gʻoliblar soni: <b>{winners_n}</b>\n\n"
+            "<i>Bu tugmalar faqat sizga (admin/egaga) koʻrinadi.</i>"
+        )
+
+    def _random_admin_kb(
+        self, contest_id: int, include_pick: bool = True
+    ) -> dict[str, Any]:
+        """Faqat admin/ega DM siga yuboriladigan boshqaruv tugmalari."""
+        rows: list[list[dict[str, Any]]] = []
+        if include_pick:
             rows.append(
                 [
                     {
-                        "text": "🎯 BITTASINI TANLASH (Admin)",
+                        "text": "🎯 BITTASINI TANLASH",
                         "callback_data": f"pick_random:{contest_id}",
                         "style": "primary",
                     }
@@ -879,12 +936,27 @@ class BotHandler:
         rows.append(
             [
                 {
-                    "text": "👥 QATNASHCHILAR (Admin)",
+                    "text": "👥 QATNASHCHILAR",
                     "callback_data": f"random_participants:{contest_id}",
                 }
             ]
         )
         return {"inline_keyboard": rows}
+
+    def _send_random_admin_panel(
+        self,
+        contest: dict[str, Any],
+        chat: dict[str, Any] | None,
+        recipient_id: int,
+    ) -> dict[str, Any] | None:
+        if not recipient_id:
+            return None
+        include_pick = contest.get("status", "active") == "active"
+        return self._safe_send(
+            recipient_id,
+            self._random_admin_text(contest, chat=chat),
+            reply_markup=self._random_admin_kb(int(contest["id"]), include_pick=include_pick),
+        )
 
     def _run_random_pick(
         self,
@@ -921,16 +993,15 @@ class BotHandler:
         final_text = self._random_post_text(
             finished, participant_count=count, chat=chat  # type: ignore[arg-type]
         )
-        finished_kb = self._random_kb(contest_id, include_pick=False)
         if target_msg_id:
             self._safe_edit(
                 chat_id,
                 target_msg_id,
                 final_text,
-                reply_markup=finished_kb,
+                reply_markup={"inline_keyboard": []},
             )
         else:
-            self._safe_send(chat_id, final_text, reply_markup=finished_kb)
+            self._safe_send(chat_id, final_text, reply_markup={"inline_keyboard": []})
         logger.info(
             "Random yakunlandi: chat=%s contest=%s participants=%d winners=%d",
             chat_id,
@@ -1107,6 +1178,15 @@ class BotHandler:
                     self.api.set_message_reaction(chat_id, new_mid, "🎉", is_big=False)
                 except TelegramAPIError:
                     pass
+            # Admin/ega uchun boshqaruv tugmalarini faqat shaxsiy xabarga (DM) yuboramiz
+            admin_recipients: list[int] = []
+            if not is_channel_post and (msg.get("from") or {}).get("id"):
+                admin_recipients.append(int(msg["from"]["id"]))
+            owner_id = chat.get("owner_id")
+            if owner_id and int(owner_id) not in admin_recipients:
+                admin_recipients.append(int(owner_id))
+            for recipient_id in admin_recipients:
+                self._send_random_admin_panel(contest, chat, recipient_id)
             logger.info(
                 "Random o'yini boshlandi: chat=%s contest=%s winners=%d",
                 chat_id,
@@ -2256,6 +2336,14 @@ class BotHandler:
             return
 
         participants = self.db.get_contest_participants(int(contest["id"]))
+        is_private = (msg.get("chat") or {}).get("type") == "private"
+        if is_private:
+            messages = self._format_random_participants_messages(contest, chat, participants)
+            self._safe_answer(cb_id)
+            for part in messages:
+                if self._safe_send(user_id, part) is None:
+                    break
+            return
         alert_text = self._format_random_participants_alert(participants)
         self._safe_answer(cb_id, alert_text, show_alert=True)
 
@@ -2306,9 +2394,21 @@ class BotHandler:
                 return
             self._rolling_randoms.add(resolved_id)
 
+        is_private = (msg.get("chat") or {}).get("type") == "private"
+        dm_msg_id = int(msg.get("message_id") or 0) if is_private else 0
+
         def _task() -> None:
             try:
                 self._run_random_pick(contest, chat, True)
+                if dm_msg_id:
+                    finished = self.db.get_contest(resolved_id)
+                    if finished:
+                        self._safe_edit(
+                            user_id,
+                            dm_msg_id,
+                            self._random_admin_text(finished, chat=chat),
+                            reply_markup=self._random_admin_kb(resolved_id, include_pick=False),
+                        )
             finally:
                 with self._random_lock:
                     self._rolling_randoms.discard(resolved_id)
@@ -2342,6 +2442,13 @@ class BotHandler:
             self._safe_edit(
                 user_id, msg_id, self._chat_settings_text(chat), self._chat_settings_kb(chat)
             )
+        elif action == "chat_random":
+            active = self.db.get_latest_active_contest(chat_id)
+            if not active or active.get("kind") != "random":
+                self._safe_answer(cb_id, "Hozir faol random yoʻq.", show_alert=True)
+                return
+            self._safe_answer(cb_id, "🎲 Random boshqaruvi ochildi")
+            self._send_random_admin_panel(active, chat, user_id)
         elif action == "chat_toggle":
             new_state = 0 if chat["is_active"] else 1
             updated = self.db.update_chat(chat_id, is_active=new_state)
